@@ -1,5 +1,4 @@
 import win32evtlog
-from datetime import date
 import os
 import json
 
@@ -11,8 +10,6 @@ EVENTS = {
     4800: "SESSION_LOCKED",
     4801: "SESSION_UNLOCKED"
 }
-
-today = date.today()
 
 server = 'localhost'
 log_type = 'Security'
@@ -27,13 +24,13 @@ flags = (
 )
 
 os.makedirs("logs", exist_ok=True)
-cwd = os.getcwd() 
-file_path = os.path.join(cwd, "logs", f"{today}.log")
-log_file = open(file_path, "a", encoding="utf-8")
 
 if os.path.exists("state.json"):
-    with open("state.json", "r") as state_file:
-        state = json.load(state_file)
+    with open("state.json", "r", encoding="utf-8") as state_file:
+        try:
+            state = json.load(state_file)
+        except json.JSONDecodeError:
+            state = {"Security": 0}
 else:
     state = {"Security": 0}
 
@@ -52,30 +49,50 @@ try:
                 continue
 
             event_id = event.EventID & 0xFFFF
+            event_date = event.TimeGenerated.date()
 
             if event_id in EVENTS:
-                event_date = event.TimeGenerated.date()
+                event_name = EVENTS[event_id]
 
-                if event_date == today:
-                    event_name = EVENTS[event_id]
+                file_path = os.path.join(
+                    "logs",
+                    f"{event_date}.log"
+                )
 
-                    log_file.write(
+                with open(file_path, "a", encoding="utf-8") as log_file:
+
+                    if event_id == 4801:
+                        data = event.StringInserts
+
+                        if data and len(data) >= 5:
+                            user_sid = data[0]
+                            username = data[1]
+                            domain = data[2]
+                            logon_id = data[3]
+                            session_id = data[4]
+
+                            log_file.write(
+                                f"{event.TimeGenerated} | "
+                                f"{event_name} | "
+                                f"ID: {event_id} | "
+                                f"User: {domain}\\{username} | "
+                                f"SID: {user_sid} | "
+                                f"Logon ID: {logon_id} | "
+                                f"Session ID: {session_id}\n"
+                            )
+                    else:
+                        log_file.write(
                             f"{event.TimeGenerated} | "
                             f"{event_name} | "
                             f"ID: {event_id}\n"
-                    )
+                        )
 
-                    print(
-                        f"{event.TimeGenerated} | "
-                        f"{event_name} | "
-                        f"ID: {event_id}"
-                    )
             last_rec_num = event.RecordNumber
-            
+
         state["Security"] = last_rec_num
-        with open("state.json", "w") as state_file:
+
+        with open("state.json", "w", encoding="utf-8") as state_file:
             json.dump(state, state_file, indent=4)
 
 finally:
     win32evtlog.CloseEventLog(handle)
-    log_file.close()
