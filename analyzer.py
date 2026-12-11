@@ -2,15 +2,21 @@ import os
 import json
 import report_generator
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 def analyze(file_path):
     data = {
         "date": "",
         "unlocks": [],
         "locks": [],
-        "users": {}
+        "users": {},
+        "failed_logons": [],
+        "unlocked_duration": "0h 0m 0s"
     }
+
+    unlocked_since = None
+    total_seconds = 0
+    day = None
 
     with open(file_path, "r", encoding="utf-8") as f:
         for line in f:
@@ -22,9 +28,11 @@ def analyze(file_path):
             timestamp = parts[0]
             event_name = parts[1]
 
-            timestamp = parts[0]
             dt = datetime.strptime(timestamp, "%Y-%m-%d %H:%M:%S")
-            data["date"] = dt.strftime("%d %B %Y")
+
+            if day is None:
+                day = dt.date()
+                data["date"] = dt.strftime("%d %B %Y")
 
             match event_name:
                 case "SESSION_UNLOCKED":
@@ -36,18 +44,67 @@ def analyze(file_path):
                             "user": user
                         })
 
-                        data["users"][user] = data["users"].get(user, 0) + 1
+                        data["users"][user] = (
+                            data["users"].get(user, 0) + 1
+                        )
+
+                        if unlocked_since is None:
+                            unlocked_since = dt
 
                 case "SESSION_LOCKED":
                     data["locks"].append({
                         "time": timestamp
                     })
 
-                case "SUCCESSFUL_LOGON":
-                    pass
+                    if unlocked_since is not None:
+                        total_seconds += (
+                            dt - unlocked_since
+                        ).total_seconds()
+
+                        unlocked_since = None
+
+                case "WINDOWS_SHUTDOWN":
+                    if unlocked_since is not None:
+                        total_seconds += (
+                            dt - unlocked_since
+                        ).total_seconds()
+
+                        unlocked_since = None
+
+                case "FAILED_LOGON":
+                    if len(parts) >= 5:
+                        user = parts[3].replace("User: ", "", 1)
+
+                        data["failed_logons"].append({
+                            "time": timestamp,
+                            "user": user
+                        })
+
+    if unlocked_since is not None and day is not None:
+        now = datetime.now()
+
+        if day == now.date():
+            end_time = now
+        else:
+            end_time = datetime.combine(
+                day + timedelta(days=1),
+                datetime.min.time()
+            )
+
+        total_seconds += (
+            end_time - unlocked_since
+        ).total_seconds()
+
+    hours, remainder = divmod(int(total_seconds), 3600)
+    minutes, seconds = divmod(remainder, 60)
+
+    data["unlocked_duration"] = (
+        f"{hours}h {minutes}m {seconds}s"
+    )
 
     data["unlocks_count"] = len(data["unlocks"])
     data["locks_count"] = len(data["locks"])
+    data["failed_logons_count"] = len(data["failed_logons"])
 
     return data
 
