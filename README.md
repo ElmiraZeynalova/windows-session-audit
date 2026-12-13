@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 A Python-based Windows activity monitoring tool that collects system and login events from the Windows Event Log and generates daily HTML reports.
 
 ## Features
